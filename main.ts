@@ -5,6 +5,8 @@
 // screenshots/ to /output and writes dossier.json via vendor/makefun-game.ts.
 const GAME_TITLE = "Embergrid Tactics";
 const MAP_COUNT = 3;
+const HERO_CLASSES = ["Knight", "Archer", "Mage", "Cleric"] as const;
+if (HERO_CLASSES.length !== 4) throw new Error(GAME_TITLE + " fields four hero classes");
 if (MAP_COUNT !== 3) throw new Error(GAME_TITLE + " ships exactly three maps");
 
 // A working best-game-01 entry (Node 22, standard library only): the game is this directory's
