@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Embergrid Tactics</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#14100e;color:#f3e9d2;font-family:Georgia,serif;display:flex;flex-direction:column;align-items:center;min-height:100vh}
+h1{margin:14px 0 2px;font-size:34px;letter-spacing:3px;color:#ffb35c;text-shadow:0 2px 12px #7a2d00}
+.sub{color:#c9a87c;font-style:italic;margin-bottom:10px}
+#wrap{display:flex;gap:16px;align-items:flex-start}
+canvas{border:3px solid #6b4423;border-radius:8px;box-shadow:0 10px 40px #000;cursor:pointer;background:#221a14}
+#side{width:270px;background:#211812;border:1px solid #6b4423;border-radius:8px;padding:14px}
+#side h2{margin:0 0 8px;font-size:17px;color:#ffb35c;letter-spacing:1px}
+#order{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:12px}
+.chip{padding:3px 8px;border-radius:10px;font-size:12px;border:1px solid #6b4423;background:#2c2016}
+.chip.now{background:#ffb35c;color:#241207;font-weight:bold}
+.chip.enemy{border-color:#8c3b2e}.chip.done{opacity:.4}
+#info{min-height:96px;font-size:14px;line-height:1.5;color:#e8d9bd}
+#log{font-size:12.5px;color:#bfa77f;height:118px;overflow:hidden;line-height:1.55;border-top:1px solid #4a3520}
+button{background:#7a3c14;color:#ffe9c9;border:1px solid #ffb35c;border-radius:6px;padding:9px 16px;font-family:Georgia,serif;font-size:15px;cursor:pointer;margin:4px 4px 0 0}
+button:hover{background:#9c4f1a}
+#banner{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,6,3,.82);flex-direction:column;z-index:5}
+#banner h2{font-size:52px;color:#ffb35c;margin:0 0 8px;letter-spacing:4px}
+#banner p{color:#e8d9bd;font-size:18px}
+.keys{color:#8f7a5c;font-size:12.5px;margin-top:10px}
+</style></head><body>
+<h1>EMBERGRID TACTICS</h1>
+<div class="sub">Hold the lantern line. Three maps, one ember — defeat every ash-wraith.</div>
+<div id="wrap">
+<canvas id="cv" width="720" height="540"></canvas>
+<div id="side">
+<h2>TURN ORDER</h2><div id="order"></div>
+<h2 id="phase">Map 1 — The Ashen Ford</h2>
+<div id="info">Click a glowing hero, then a blue tile to move. Red tiles are attack range — click a wraith to strike. Forest (+2 defense) and hills (+1 range for archers) matter.</div>
+<button id="end">End Turn ⏎</button><button id="restart">Restart</button>
+<div class="keys">Keys: Tab cycle hero · Enter end turn · Esc deselect · R restart</div>
+<div id="log"></div>
+</div></div>
+<div id="banner"><h2 id="bt"></h2><p id="bp"></p><button onclick="location.reload()">Play Again</button></div>
+<script>
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const COLS=12,ROWS=9,T=60;
+const MAPS=[
+{name:"Map 1 — The Ashen Ford",grid:["............","..FF....FF..","..FF..~~....",".....~~..H..",".H...~~.....",".....~~..FF.","..FF.~~..FF.","..FF....H...","............"],
+ heroes:[["Knight",1,4],["Archer",1,2],["Mage",1,6]],enemies:[["Wraith",10,4],["Wraith",9,2],["Brute",10,6]]},
+{name:"Map 2 — Cinder Hollow",grid:["..FF....FF..",".FFFF..FFFF.","....HHHH....",".FF..HH..FF.",".....~~.....",".FF..~~..FF.","....HHHH....",".FFFF..FFFF.","..FF....FF.."],
+ heroes:[["Knight",1,4],["Archer",0,2],["Mage",0,6],["Cleric",1,7]],enemies:[["Wraith",10,4],["Wraith",11,2],["Wraith",11,6],["Brute",10,7]]},
+{name:"Map 3 — The Ember Throne",grid:["FF........FF","FF..HHHH..FF","....H..H....","..F......F..","..F..~~..F..","..F..~~..F..","....H..H....","FF..HHHH..FF","FF........FF"],
+ heroes:[["Knight",2,4],["Archer",1,2],["Mage",1,6],["Cleric",2,7]],enemies:[["Wraith",9,3],["Wraith",9,5],["Brute",10,4],["Wraith",8,1],["Brute",8,7]]}];
+const KIND={Knight:{hp:26,atk:8,move:4,range:1,icon:"♞",color:"#ffd27a"},Archer:{hp:16,atk:6,move:4,range:3,icon:"➶",color:"#a8e063"},
+Mage:{hp:14,atk:9,move:3,range:2,icon:"✦",color:"#c39bff"},Cleric:{hp:16,atk:4,move:4,range:2,icon:"✚",color:"#8be9e2"},
+Wraith:{hp:15,atk:6,move:4,range:1,icon:"♟",color:"#ff7a5c"},Brute:{hp:30,atk:9,move:3,range:1,icon:"♜",color:"#e23b3b"}};
+let mapIdx=0,units=[],sel=null,round=1,anim=null,over=false;
+const $=id=>document.getElementById(id);
+function log(m){const l=$('log');l.innerHTML=m+"<br>"+l.innerHTML;}
+function tile(x,y){return MAPS[mapIdx].grid[y][x];}
+function unitAt(x,y){return units.find(u=>u.hp>0&&u.x===x&&u.y===y);}
+function loadMap(i){mapIdx=i;units=[];sel=null;round=1;
+ for(const[k,x,y]of MAPS[i].heroes)units.push({kind:k,side:'hero',x,y,hp:KIND[k].hp,max:KIND[k].hp,acted:false});
+ for(const[k,x,y]of MAPS[i].enemies)units.push({kind:k,side:'enemy',x,y,hp:KIND[k].hp,max:KIND[k].hp,acted:false});
+ $('phase').textContent=MAPS[i].name;log("— "+MAPS[i].name+" —");draw();}
+function reach(u){const seen=new Map([[u.x+","+u.y,0]]),q=[[u.x,u.y,0]];
+ while(q.length){const[x,y,d]=q.shift();if(d>=KIND[u.kind].move)continue;
+  for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;
+   if(nx<0||ny<0||nx>=COLS||ny>=ROWS||tile(nx,ny)==='~')continue;
+   const occ=unitAt(nx,ny);if(occ&&occ!==u)continue;
+   const nd=d+(tile(nx,ny)==='F'?2:1),k=nx+","+ny;
+   if(!seen.has(k)||seen.get(k)>nd){seen.set(k,nd);q.push([nx,ny,nd]);}}}
+ seen.delete(u.x+","+u.y);return seen;}
+function rangeOf(u){return KIND[u.kind].range+(u.kind==='Archer'&&tile(u.x,u.y)==='H'?1:0);}
+function targets(u){return units.filter(v=>v.hp>0&&v.side!==u.side&&Math.abs(v.x-u.x)+Math.abs(v.y-u.y)<=rangeOf(u));}
+function strike(a,b){let dmg=KIND[a.kind].atk+(tile(a.x,a.y)==='H'?1:0)-(tile(b.x,b.y)==='F'?2:0);
+ dmg=Math.max(1,dmg);b.hp-=dmg;anim={x:b.x,y:b.y,t:Date.now(),txt:"-"+dmg};
+ log(a.kind+" hits "+b.kind+" for "+dmg+(b.hp<=0?" — destroyed!":" ("+Math.max(0,b.hp)+" hp left)"));
+ if(a.kind==='Cleric'){const hurt=units.filter(v=>v.side==='hero'&&v.hp>0&&v.hp<v.max).sort((p,q)=>p.hp-q.hp)[0];
+  if(hurt){hurt.hp=Math.min(hurt.max,hurt.hp+5);log("Cleric mends "+hurt.kind+" +5.");}}
+ checkEnd();}
+function checkEnd(){const h=units.some(u=>u.side==='hero'&&u.hp>0),e=units.some(u=>u.side==='enemy'&&u.hp>0);
+ if(!h){over=true;$('bt').textContent="THE EMBER DIES";$('bp').textContent="The wraiths take the grid on round "+round+".";$('banner').style.display='flex';}
+ else if(!e){if(mapIdx<2){log("Map cleared! Advancing…");setTimeout(()=>loadMap(mapIdx+1),900);}
+  else{over=true;$('bt').textContent="EMBER HELD ✦";$('bp').textContent="All three maps cleared in "+round+" rounds. The lantern line holds.";$('banner').style.display='flex';}}}
+function endTurn(){if(over)return;sel=null;
+ for(const u of units.filter(u=>u.side==='hero'))u.acted=true;draw();
+ let foes=units.filter(u=>u.side==='enemy'&&u.hp>0),i=0;
+ const step=()=>{if(i>=foes.length||over){round++;for(const u of units)u.acted=false;log("Round "+round+" — your move.");draw();return;}
+  const e=foes[i++];if(e.hp<=0){step();return;}
+  let ts=targets(e);
+  if(!ts.length){const r=reach(e);let best=null,bd=1e9;
+   for(const k of r.keys()){const[x,y]=k.split(',').map(Number);
+    const d=Math.min(...units.filter(u=>u.side==='hero'&&u.hp>0).map(u=>Math.abs(u.x-x)+Math.abs(u.y-y)));
+    if(d<bd){bd=d;best=[x,y];}}
+   if(best){e.x=best[0];e.y=best[1];}ts=targets(e);}
+  if(ts.length)strike(e,ts.sort((a,b)=>a.hp-b.hp)[0]);
+  draw();setTimeout(step,420);};
+ setTimeout(step,350);}
+cv.onclick=ev=>{if(over)return;const r=cv.getBoundingClientRect();
+ const x=Math.floor((ev.clientX-r.left)/T),y=Math.floor((ev.clientY-r.top)/T);
+ const u=unitAt(x,y);
+ if(sel&&u&&u.side==='enemy'&&targets(sel).includes(u)){strike(sel,u);sel.acted=true;sel=null;draw();return;}
+ if(sel&&reach(sel).has(x+","+y)&&!u){sel.x=x;sel.y=y;log(sel.kind+" moves.");draw();return;}
+ if(u&&u.side==='hero'&&!u.acted){sel=u;$('info').innerHTML="<b>"+u.kind+"</b> — HP "+u.hp+"/"+u.max+" · ATK "+KIND[u.kind].atk+" · Move "+KIND[u.kind].move+" · Range "+rangeOf(u)+"<br>Blue tiles: move. Click a wraith in red range to attack. Moving first, then attacking, is allowed.";}
+ else if(u){$('info').innerHTML="<b>"+u.kind+"</b> — HP "+u.hp+"/"+u.max+" · ATK "+KIND[u.kind].atk+" · Move "+KIND[u.kind].move+" · Range "+KIND[u.kind].range;}
+ draw();};
+$('end').onclick=endTurn;$('restart').onclick=()=>loadMap(0);
+document.onkeydown=e=>{if(e.key==='Enter')endTurn();if(e.key==='Escape'){sel=null;draw();}
+ if(e.key==='r'||e.key==='R')loadMap(0);
+ if(e.key==='Tab'){e.preventDefault();const ready=units.filter(u=>u.side==='hero'&&u.hp>0&&!u.acted);
+  if(ready.length){sel=ready[(ready.indexOf(sel)+1)%ready.length];draw();}}};
+function draw(){ctx.clearRect(0,0,720,540);
+ for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){const t=tile(x,y);
+  ctx.fillStyle=t==='~'?'#274b63':t==='F'?'#2e4a26':t==='H'?'#5c4a2e':((x+y)%2?'#3a2c1e':'#43331f');
+  ctx.fillRect(x*T,y*T,T,T);ctx.strokeStyle='rgba(0,0,0,.35)';ctx.strokeRect(x*T+.5,y*T+.5,T-1,T-1);
+  ctx.font='22px serif';ctx.textAlign='center';
+  if(t==='F'){ctx.fillStyle='#7fae5a';ctx.fillText('♣',x*T+30,y*T+38);}
+  if(t==='H'){ctx.fillStyle='#d9b878';ctx.fillText('▲',x*T+30,y*T+38);}
+  if(t==='~'){ctx.fillStyle='#7fb6d9';ctx.fillText('≈',x*T+30,y*T+38);}}
+ if(sel){ctx.fillStyle='rgba(90,160,255,.4)';
+  for(const k of reach(sel).keys()){const[x,y]=k.split(',').map(Number);ctx.fillRect(x*T+3,y*T+3,T-6,T-6);}
+  ctx.fillStyle='rgba(255,70,50,.45)';
+  for(const v of targets(sel))ctx.fillRect(v.x*T+3,v.y*T+3,T-6,T-6);}
+ for(const u of units){if(u.hp<=0)continue;const cx=u.x*T+30,cy=u.y*T+30;
+  ctx.beginPath();ctx.arc(cx,cy,23,0,7);ctx.fillStyle=u.side==='hero'?'#4a3319':'#4a1d16';ctx.fill();
+  ctx.lineWidth=sel===u?4:2.5;ctx.strokeStyle=sel===u?'#ffe27a':(u.side==='hero'&&!u.acted?'#ffb35c':KIND[u.kind].color);ctx.stroke();
+  ctx.font='27px serif';ctx.fillStyle=KIND[u.kind].color;ctx.textAlign='center';ctx.fillText(KIND[u.kind].icon,cx,cy+7);
+  ctx.fillStyle='#1a120b';ctx.fillRect(u.x*T+8,u.y*T+48,44,6);
+  ctx.fillStyle=u.hp/u.max>.4?'#8be26a':'#ff5c5c';ctx.fillRect(u.x*T+8,u.y*T+48,44*u.hp/u.max,6);
+  ctx.font='10px Georgia';ctx.fillStyle='#f3e9d2';ctx.fillText(u.kind,cx,u.y*T+13);}
+ if(anim&&Date.now()-anim.t<900){ctx.font='bold 26px Georgia';ctx.fillStyle='#ffdf6b';
+  ctx.fillText(anim.txt,anim.x*T+30,anim.y*T+18-(Date.now()-anim.t)/28);}
+ const ord=$('order');ord.innerHTML='';
+ for(const u of units){if(u.hp<=0)continue;const s=document.createElement('span');
+  s.className='chip'+(u.side==='enemy'?' enemy':'')+(sel===u?' now':'')+(u.acted?' done':'');
+  s.textContent=KIND[u.kind].icon+' '+u.kind+' '+u.hp;ord.appendChild(s);}}
+setInterval(()=>{if(anim)draw();},120);
+loadMap(0);
+const shot=new URLSearchParams(location.search).get('shot');
+if(shot==='2'){sel=units[0];units[0].x=3;units[0].y=4;units[4].x=4;units[4].y=4;draw();}
+if(shot==='3'){loadMap(2);sel=units[1];units[4].hp=6;units[0].hp=17;log('Knight hits Wraith for 9 (6 hp left)');draw();}
+window.__demo={select:(i)=>{sel=units.filter(u=>u.side==='hero')[i];draw();},
+ move:(x,y)=>{if(sel){sel.x=x;sel.y=y;draw();}},endTurn,loadMap,
+ hurt:()=>{units[4].hp=6;units[0].hp=19;draw();}};
+</script></body></html>
